@@ -78,6 +78,8 @@ def _banner(cfg: Config, mode: str, roots_text: str | None = None) -> None:
     print("=" * 74)
     print(f"  处理目录 : {roots_text if roots_text is not None else ', '.join(cfg.roots)}")
     print(f"  转换格式 : {', '.join(cfg.watch_extensions)}")
+    if cfg.image_extensions:
+        print(f"  图片格式 : {', '.join(cfg.image_extensions)}（多图合订用 doc2md merge）")
     print(f"  保留原文件: {'是' if cfg.keep_original else '否'}")
     print(f"  md 输出到 : {describe_output(cfg)}")
     if cfg.pdf_engine == "rule":
@@ -342,6 +344,53 @@ def cmd_convert(args, cfg: Config) -> int:
     if getattr(args, "print_outputs", False):
         _print_output_list(rep)
     return 0 if rep.failed == 0 else 1
+
+
+def cmd_merge(args, cfg: Config) -> int:
+    """把一组图片按顺序 OCR 合订成一份 md（公众号文章 / 长图这类多图素材）。
+
+    与 `convert` 的区别：convert 是一个文件一份 md；这里是一组图片合成一份 md。
+    """
+    from . import merge as merge_mod
+
+    if args.no_ocr:
+        cfg.ocr.enabled = False
+    images = merge_mod.collect_images(args.paths, cfg)
+    if not images:
+        print("[错误] 没有找到图片。检查路径，或确认文件是 jpg/png 等图片格式。")
+        return 2
+    if args.output:
+        out = Path(args.output).expanduser()
+    else:
+        out = merge_mod.default_output(args.paths, images)
+    if not out.is_absolute():
+        out = Path.cwd() / out
+    if out.suffix.lower() != ".md":
+        out = out.with_suffix(".md")
+
+    _banner(cfg, "多图合订", roots_text="（忽略 —— 只处理点名的图片）")
+    print(f"  图片数量 : {len(images)}")
+    print(f"  输出文件 : {out}")
+    if args.title:
+        print(f"  文档标题 : {args.title}")
+    print()
+
+    t0 = time.time()
+    pages, failures = merge_mod.merge_images(
+        images, out, cfg, title=args.title,
+        page_markers=not args.no_page_markers,
+        verbose=not args.quiet)
+    print(f"\n合订完成：成功 {len(pages)} 页，失败 {len(failures)} 页，"
+          f"耗时 {time.time() - t0:.1f} 秒")
+    print(f"输出：{out}")
+    if failures:
+        print("\n[警告] 以下页面未合入（合订本不完整）：")
+        for src, why in failures[:20]:
+            print(f"  - {src}: {why}")
+        if len(failures) > 20:
+            print(f"  …另有 {len(failures) - 20} 页")
+        return 1
+    return 0
 
 
 def cmd_watch(args, cfg: Config) -> int:
@@ -620,6 +669,15 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--print-outputs", action="store_true",
                    help="转换结束后另打印一份「源文件 → md」清单"
                         "（每条以 [out] 开头，制表符分隔，供脚本 / 上层工具解析）")
+    m = add("merge", "把一组图片按顺序 OCR 合订成一份 Markdown（公众号文章 / 长图）")
+    m.add_argument("paths", nargs="+", metavar="路径",
+                   help="图片文件或包含图片的目录，可给多个；按自然顺序合并")
+    m.add_argument("-o", "--output", metavar="输出.md",
+                   help="输出 Markdown 路径（默认：目录旁 <目录名>.md）")
+    m.add_argument("--title", metavar="标题",
+                   help="写入一级文档标题，并把各页标题整体降一级")
+    m.add_argument("--no-page-markers", action="store_true",
+                   help="不插入「<!-- 第 N 页 · 文件名 -->」分页注释")
     w = add("watch", "实时监控目录并自动转换")
     w.add_argument("--no-catch-up", action="store_true", help="启动时不先做全量扫描")
     t = add("test", "转换单个文件")
@@ -649,6 +707,7 @@ def main(argv: list[str] | None = None) -> int:
         "scan": cmd_scan,
         "run": cmd_run,
         "convert": cmd_convert,
+        "merge": cmd_merge,
         "watch": cmd_watch,
         "test": cmd_test,
         "status": cmd_status,

@@ -166,6 +166,7 @@ Linux 上未验证，需要自备带 tkinter 的完整 Python。
 | `python -m doc2md watch` | 常驻监控新增/修改的文件并自动转换 |
 | `python -m doc2md test <文件>` | 只转一个文件（想看分流详情用这个） |
 | `python -m doc2md convert <路径…>` | **只转点名的文件**，不扫整目录（见 [只转一批文件](#只转一批文件convert)） |
+| `python -m doc2md merge <路径…>` | 把一组图片按顺序 OCR 合订成**一份** md（见 [多图合订](#多图合订merge)） |
 | `python -m doc2md status` | 统计（含各后端今日用量） |
 | `python -m doc2md retry` | 重试失败的文件（`--clear` 仅清记录） |
 | `python -m doc2md ping` | 检测各云端 OCR 后端的就绪与连通性 |
@@ -239,6 +240,26 @@ doc2md.exe convert --list 清单.txt --force
 一律照旧。清单里的文件**不要求在 `roots` 之下**；但那种情况下 `output.layout = mirror`
 算不出相对路径，会**按文件名平铺到输出根**（CLI 会明确提示，想保留目录结构就用
 `--root` 指定它们的上级目录）。
+
+### 多图合订：`merge`
+
+公众号文章、长图、扫描件常常是一篇内容被切成 N 张图。`convert` 是一张图一份 md，
+读起来就散了；`merge` 把一组图片按顺序 OCR 后合订成一份 md：
+
+```bat
+doc2md.exe merge "E:\语料\某文章图片" -o "E:\语料\某文章.md" --title "文章标题"
+```
+
+- 输入可以是图片文件或目录（目录递归展开），按**自然顺序**排序（`1.jpg` < `2.jpg` < `10.jpg`）；
+- 页与页之间插 `<!-- 第 N 页 · 文件名 -->` 注释，用 `--no-page-markers` 关掉；
+- `--title` 写入一级文档标题，并把各页标题整体降一级（页面里最大的标题成为二级标题）；
+- 每页由 doc2md 自动补的 `# 文件名` 标题会被去掉，避免每页都冒出一个文件名；
+- 走与 `convert` 相同的 OCR 分流：云端多后端熔断切换、敏感目录强制本地、`--no-ocr` 禁云端；
+- 有页面失败时仍写出已成功的页，但退出码非 0 并列出失败页。
+
+图片扩展名要配在 `config.json` 的 `image_extensions` 里（如 `[".jpg", ".png"]`）——
+配了之后 `convert` / `run` 也会把这些图片当普通文件逐张转（一张图一份 md）。
+`merge` 不看这个配置：给它图片就按图片处理。
 
 ## 图形界面（GUI）
 

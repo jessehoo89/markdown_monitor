@@ -901,7 +901,7 @@ def iter_docs(root: Path, cfg) -> Iterator[Path]:
         for name in filenames:
             p = Path(dirpath) / name
             suf = p.suffix.lower()
-            if suf not in cfg.watch_ext_set:
+            if suf not in cfg.watch_ext_set and suf not in cfg.image_ext_set:
                 continue
             if suf == ".md" or name.startswith("~$"):
                 continue

@@ -200,4 +200,4 @@ def _routeable(p: Path, cfg) -> bool:
         return False
     if cfg is None:
         return True
-    return ext in cfg.watch_ext_set
+    return ext in cfg.watch_ext_set or ext in cfg.image_ext_set
