@@ -145,10 +145,10 @@ def merge_images(images, out_path: Path, cfg: Config, *, title: str | None = Non
     返回 (成功的页列表, 失败列表)。有失败时仍会写出已成功的页，但调用方应
     以非零退出码提示「合订本不完整」。
 
-    状态库只用来记账（用量），每页转换记录在结束时清掉 —— 合订本不是
-    「单张图片转成了自己的 md」，下次单独转这些图片仍应按单文件规则走。
+    状态库只持久化 OCR 用量。每页的临时转换记录与单图转换隔离，
+    避免合订覆盖已有的输出路径或把失败页放进单图重试队列。
     """
-    store = StateStore(cfg.state_db)
+    store = StateStore(cfg.state_db, temporary_files=True)
     tmp_root = Path(tempfile.mkdtemp(prefix="doc2md-merge-"))
     saved_output = cfg.output
     cfg.output = OutputConfig(mode="custom", root=str(tmp_root), layout="flat",
@@ -200,14 +200,6 @@ def merge_images(images, out_path: Path, cfg: Config, *, title: str | None = Non
         converters.write_markdown(out_path, md)
     finally:
         eng.close()
-        # 清掉本次合订在状态库里留下的「单张图片已转换」记录（指向临时目录）
-        try:
-            for src in images:
-                rec = store.get(src)
-                if rec and rec.get("md_path") and str(rec["md_path"]).startswith(str(tmp_root)):
-                    store.forget([src])
-        except Exception:  # noqa: BLE001
-            pass
         store.close()
         cfg.output = saved_output
         shutil.rmtree(tmp_root, ignore_errors=True)
