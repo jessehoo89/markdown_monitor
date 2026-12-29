@@ -8,8 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS files (
+_FILE_COLUMNS = """(
     path     TEXT PRIMARY KEY,
     size     INTEGER NOT NULL,
     mtime    REAL    NOT NULL,
@@ -19,7 +18,10 @@ CREATE TABLE IF NOT EXISTS files (
     pages    INTEGER DEFAULT 0,
     error    TEXT,
     updated  REAL    NOT NULL
-);
+)"""
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS files {_FILE_COLUMNS};
 CREATE INDEX IF NOT EXISTS idx_status ON files(status);
 CREATE INDEX IF NOT EXISTS idx_engine ON files(engine);
 
@@ -45,7 +47,7 @@ CREATE TABLE IF NOT EXISTS meta (
 
 
 class StateStore:
-    def __init__(self, db_path: str | Path):
+    def __init__(self, db_path: str | Path, *, temporary_files: bool = False):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -53,6 +55,9 @@ class StateStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        if temporary_files:
+            # 合订只在当前连接读写临时 files 表。关闭连接后自动清除，OCR 用量仍写入主库。
+            self._conn.execute(f"CREATE TEMP TABLE files {_FILE_COLUMNS}")
         self._conn.commit()
 
     # ---------- 幂等判定 ----------

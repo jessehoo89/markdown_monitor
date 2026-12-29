@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from doc2md.state import StateStore                      # noqa: E402
 from doc2md import filelist, merge                        # noqa: E402
 from doc2md.config import load_config                      # noqa: E402
 from doc2md.engine import iter_docs                        # noqa: E402
@@ -139,10 +140,14 @@ class _FakeEngine:
 
     def process(self, t):
         src = Path(t.src)
+        st = src.stat()
         if src.name == "2.jpg":
+            self.store.mark_failed(src, st.st_size, st.st_mtime, "img_ocr", "模拟失败")
             return "fail", "模拟失败"
         md_path = self.md_path_for(src)
         md_path.write_text(f"# {src.stem}\n\n第 {src.stem} 页正文\n", encoding="utf-8-sig")
+        self.store.mark_ok(src, st.st_size, st.st_mtime, "img_ocr", str(md_path), 1)
+        self.store.add_pages(1, backend="fake")
         return "ok", "ocr/fake"
 
     def log(self, msg):
@@ -151,6 +156,17 @@ class _FakeEngine:
     def close(self):
         pass
 
+
+# 一张合订成功、一张合订失败，两张图此前都已单独转换过。
+existing = imgs[:2]
+store = StateStore(cfg.state_db)
+try:
+    for src in existing:
+        st = src.stat()
+        store.mark_ok(src, st.st_size, st.st_mtime, "img_ocr", str(src.with_suffix(".md")), 1)
+    before = [store.get(src) for src in existing]
+finally:
+    store.close()
 
 orig_engine = merge.Engine
 merge.Engine = _FakeEngine
@@ -173,18 +189,17 @@ finally:
     merge.Engine = orig_engine
 
 
-def _no_records(db: Path) -> bool:
-    from doc2md.state import StateStore
-
-    st = StateStore(db)
-    try:
-        return not any(st.get(p) for p in imgs)
-    finally:
-        st.close()
-
-
-check("状态库里不留下「单张图片已转换」记录",
-      _no_records(cfg.state_db), str(cfg.state_db))
+store = StateStore(cfg.state_db)
+try:
+    check("合订成功和失败都保留原有的单图转换记录",
+          [store.get(src) for src in existing] == before)
+    check("首次参与合订的图片不留下单图记录",
+          all(store.get(src) is None for src in imgs[2:]))
+    check("合订失败页不进入单图重试队列", not store.retry_paths())
+    check("合订用量仍计入总账和对应后端",
+          store.pages_used_today() == store.pages_used_today("fake") == 3)
+finally:
+    store.close()
 
 
 shutil.rmtree(TMP, ignore_errors=True)
